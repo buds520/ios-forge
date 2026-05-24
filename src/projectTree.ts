@@ -36,8 +36,14 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<ProjectTreeI
     const rows = [
       new ProjectTreeItem("Project", project.projectPath ?? project.root, "root-folder"),
       new ProjectTreeItem("Type", project.kind, "symbol-enum"),
-      new ProjectTreeItem("Scheme", this.state.scheme ?? "Not selected", "symbol-method"),
-      new ProjectTreeItem("Destination", this.state.destination?.label ?? "Not selected", "device-mobile")
+      new ProjectTreeItem("Scheme", this.state.scheme ?? "Not selected", "symbol-method", {
+        command: "iosForge.selectScheme",
+        title: "Select Scheme"
+      }, "scheme"),
+      new ProjectTreeItem("Destination", this.state.destination?.label ?? "Not selected", "device-mobile", {
+        command: "iosForge.selectDestination",
+        title: "Select Destination"
+      }, "destination")
     ];
 
     if (project.hasCocoaPods) {
@@ -52,10 +58,18 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<ProjectTreeI
 }
 
 export class ProjectTreeItem extends vscode.TreeItem {
-  constructor(label: string, description: string, icon: string) {
+  constructor(
+    label: string,
+    description: string,
+    icon: string,
+    command?: vscode.Command,
+    contextValue?: string
+  ) {
     super(label, vscode.TreeItemCollapsibleState.None);
     this.description = description;
     this.tooltip = `${label}: ${description}`;
     this.iconPath = new vscode.ThemeIcon(icon);
+    this.command = command;
+    this.contextValue = contextValue;
   }
 }

@@ -3,42 +3,42 @@ import path from "node:path";
 import os from "node:os";
 import { createXcodebuildArgs, commandLine, shellEscape, type XcodebuildAction } from "./xcodebuild";
 import { detectProjectFromDisk, listDestinations, listSchemes } from "./tooling";
-import type { Destination } from "./parsers";
+import { chooseDefaultScheme, selectableSchemes, type Destination } from "./parsers";
 import type { IosProject } from "./projectDetector";
 import { ProjectTreeProvider } from "./projectTree";
-
-interface ExtensionState {
-  project?: IosProject;
-  schemes: string[];
-  destinations: Destination[];
-  selectedScheme?: string;
-  selectedDestination?: Destination;
-}
-
-const state: ExtensionState = {
-  schemes: [],
-  destinations: []
-};
+import { createSpmTask, shouldAllowPodCommand } from "./taskPlanner";
+import { listExecutableProducts } from "./spm";
+import { state } from "./state";
 
 let treeProvider: ProjectTreeProvider;
+let schemeStatusBarItem: vscode.StatusBarItem;
+let destinationStatusBarItem: vscode.StatusBarItem;
 
 export function activate(context: vscode.ExtensionContext): void {
   treeProvider = new ProjectTreeProvider();
   context.subscriptions.push(vscode.window.registerTreeDataProvider("iosForge.project", treeProvider));
+  schemeStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  schemeStatusBarItem.command = "iosForge.selectScheme";
+  schemeStatusBarItem.tooltip = "iOS Forge: Select Scheme";
+  destinationStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  destinationStatusBarItem.command = "iosForge.selectDestination";
+  destinationStatusBarItem.tooltip = "iOS Forge: Select Device";
+  context.subscriptions.push(schemeStatusBarItem, destinationStatusBarItem);
 
-  const register = (command: string, callback: (...args: unknown[]) => unknown) => {
-    context.subscriptions.push(vscode.commands.registerCommand(command, callback));
+  const register = (command: string, callback: (...args: unknown[]) => Promise<unknown> | unknown) => {
+    context.subscriptions.push(vscode.commands.registerCommand(command, (...args: unknown[]) => handleCommand(callback, args)));
   };
 
   register("iosForge.refresh", refresh);
   register("iosForge.build", () => runXcodebuild("build"));
   register("iosForge.test", () => runXcodebuild("test"));
   register("iosForge.clean", () => runXcodebuild("clean"));
-  register("iosForge.run", runOnSimulator);
+  register("iosForge.run", runApp);
+  register("iosForge.debug", debugApp);
   register("iosForge.selectScheme", selectScheme);
   register("iosForge.selectDestination", selectDestination);
-  register("iosForge.podInstall", () => runSimpleTask("Pod Install", "pod install"));
-  register("iosForge.podUpdate", () => runSimpleTask("Pod Update", "pod update"));
+  register("iosForge.podInstall", () => runPodTask("Pod Install", "pod install"));
+  register("iosForge.podUpdate", () => runPodTask("Pod Update", "pod update"));
   register("iosForge.spmResolve", () => runSimpleTask("Swift Package Resolve", "swift package resolve"));
   register("iosForge.openDerivedData", openDerivedData);
 
@@ -59,7 +59,9 @@ async function refresh(): Promise<void> {
   const config = vscode.workspace.getConfiguration("iosForge");
   state.project = await detectProjectFromDisk(root, config.get<boolean>("preferWorkspace", true));
   state.schemes = await listSchemes(state.project).catch(() => []);
-  state.selectedScheme ??= state.schemes[0];
+  if (!state.selectedScheme || !state.schemes.includes(state.selectedScheme)) {
+    state.selectedScheme = chooseDefaultScheme(state.schemes);
+  }
   state.destinations = state.selectedScheme
     ? await listDestinations(state.project, state.selectedScheme).catch(() => [])
     : [];
@@ -69,6 +71,7 @@ async function refresh(): Promise<void> {
     scheme: state.selectedScheme,
     destination: state.selectedDestination
   });
+  updateStatusBar();
 }
 
 async function selectScheme(): Promise<void> {
@@ -77,7 +80,7 @@ async function selectScheme(): Promise<void> {
     vscode.window.showWarningMessage("No Xcode schemes were found.");
     return;
   }
-  const selected = await vscode.window.showQuickPick(state.schemes, {
+  const selected = await vscode.window.showQuickPick(selectableSchemes(state.schemes), {
     title: "Select iOS Forge Scheme"
   });
   if (!selected) {
@@ -87,6 +90,7 @@ async function selectScheme(): Promise<void> {
   state.destinations = state.project ? await listDestinations(state.project, selected).catch(() => []) : [];
   state.selectedDestination = state.destinations[0];
   treeProvider.refresh({ project: state.project, scheme: selected, destination: state.selectedDestination });
+  updateStatusBar();
 }
 
 async function selectDestination(): Promise<void> {
@@ -103,61 +107,93 @@ async function selectDestination(): Promise<void> {
       description: destination.specifier,
       destination
     })),
-    { title: "Select iOS Simulator Destination" }
+    { title: "Select iOS Device or Simulator" }
   );
   if (!selected) {
     return;
   }
   state.selectedDestination = selected.destination;
   treeProvider.refresh({ project: state.project, scheme: state.selectedScheme, destination: state.selectedDestination });
+  updateStatusBar();
 }
 
 async function runXcodebuild(action: XcodebuildAction): Promise<void> {
-  const project = await ensureRunnableProject();
+  const project = await ensureProject();
+  if (project?.kind === "spm" && project.hasSwiftPackage) {
+    const planned = createSpmTask(project, action);
+    await executeShellTask(planned.name, planned.command, planned.cwd);
+    return;
+  }
+  const runnableProject = await ensureRunnableProject();
   const scheme = await ensureScheme();
   const config = vscode.workspace.getConfiguration("iosForge");
   const destination = action === "clean" ? undefined : await ensureDestination();
   const args = createXcodebuildArgs({
     action,
-    projectFlag: project.projectFlag,
-    projectPath: project.projectPath,
+    projectFlag: runnableProject.projectFlag,
+    projectPath: runnableProject.projectPath,
     scheme,
     destination: destination?.specifier,
     configuration: config.get<string>("defaultConfiguration", "Debug"),
     derivedDataPath: config.get<string>("derivedDataPath") || undefined
   });
 
-  await executeTask(`iOS Forge: ${capitalize(action)}`, "xcodebuild", args, project.root);
+  await executeTask(`iOS Forge: ${capitalize(action)}`, "xcodebuild", args, runnableProject.root);
 }
 
-async function runOnSimulator(): Promise<void> {
-  const project = await ensureRunnableProject();
+async function runApp(): Promise<void> {
+  await launchApp("Run");
+}
+
+async function debugApp(): Promise<void> {
+  await launchApp("Debug");
+  vscode.window.showInformationMessage(
+    "iOS Forge launched a Debug build. Breakpoint debugging requires an iOS LLDB debug adapter, which is not bundled yet."
+  );
+}
+
+async function launchApp(mode: "Run" | "Debug"): Promise<void> {
+  const project = await ensureProject();
+  if (project?.kind === "spm" && project.hasSwiftPackage) {
+    const executableProduct = await pickExecutableProduct(project.root);
+    const planned = createSpmTask(project, "run", executableProduct);
+    await executeShellTask(planned.name, planned.command, planned.cwd);
+    return;
+  }
+  const runnableProject = await ensureRunnableProject();
   const scheme = await ensureScheme();
   const destination = await ensureDestination();
   const config = vscode.workspace.getConfiguration("iosForge");
   const derivedDataPath = config.get<string>("derivedDataPath") || path.join(os.tmpdir(), "ios-forge-derived-data");
   const buildArgs = createXcodebuildArgs({
     action: "build",
-    projectFlag: project.projectFlag,
-    projectPath: project.projectPath,
+    projectFlag: runnableProject.projectFlag,
+    projectPath: runnableProject.projectPath,
     scheme,
     destination: destination.specifier,
     configuration: config.get<string>("defaultConfiguration", "Debug"),
     derivedDataPath
   });
-  const deviceId = destination.specifier.split("id=")[1];
+  const deviceId = destinationId(destination);
   const script = [
     "set -e",
     commandLine("xcodebuild", buildArgs),
-    `APP_PATH=$(find ${shellEscape(derivedDataPath)} -path '*Build/Products/*-iphonesimulator/*.app' -maxdepth 6 -type d | head -n 1)`,
+    `APP_PATH=$(find ${shellEscape(derivedDataPath)} \\( -path '*Build/Products/*-iphonesimulator/*.app' -o -path '*Build/Products/*-iphoneos/*.app' \\) -maxdepth 6 -type d | head -n 1)`,
     "if [ -z \"$APP_PATH\" ]; then echo 'iOS Forge could not find a built .app bundle.'; exit 1; fi",
     `BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP_PATH/Info.plist")`,
-    `xcrun simctl boot ${shellEscape(deviceId)} || true`,
-    `xcrun simctl install ${shellEscape(deviceId)} "$APP_PATH"`,
-    `xcrun simctl launch ${shellEscape(deviceId)} "$BUNDLE_ID"`
+    ...installAndLaunchCommands(destination, deviceId)
   ].join(" && ");
 
-  await executeShellTask("iOS Forge: Run", script, project.root);
+  await executeShellTask(`iOS Forge: ${mode}`, script, runnableProject.root);
+}
+
+async function runPodTask(name: string, command: string): Promise<void> {
+  const project = await ensureProject();
+  if (!project || !shouldAllowPodCommand(project)) {
+    vscode.window.showWarningMessage("No Podfile was found in the current workspace.");
+    return;
+  }
+  await executeShellTask(`iOS Forge: ${name}`, command, project.root);
 }
 
 async function runSimpleTask(name: string, command: string): Promise<void> {
@@ -167,6 +203,20 @@ async function runSimpleTask(name: string, command: string): Promise<void> {
     return;
   }
   await executeShellTask(`iOS Forge: ${name}`, command, root);
+}
+
+async function pickExecutableProduct(root: string): Promise<string | undefined> {
+  const products = await listExecutableProducts(root).catch(() => []);
+  if (products.length === 0) {
+    return vscode.window.showInputBox({
+      title: "Swift executable product",
+      prompt: "Optional: enter an executable product name for swift run."
+    });
+  }
+  if (products.length === 1) {
+    return products[0];
+  }
+  return vscode.window.showQuickPick(products, { title: "Select Swift executable product" });
 }
 
 async function openDerivedData(): Promise<void> {
@@ -205,13 +255,64 @@ async function ensureDestination(): Promise<Destination> {
     await selectDestination();
   }
   if (!state.selectedDestination) {
-    throw new Error("No simulator destination selected.");
+    throw new Error("No iOS device or simulator selected.");
   }
   return state.selectedDestination;
 }
 
+function destinationId(destination: Destination): string {
+  const id = /(?:^|,)id=([^,]+)/.exec(destination.specifier)?.[1];
+  if (!id) {
+    throw new Error(`Could not extract destination id from ${destination.specifier}.`);
+  }
+  return id;
+}
+
+function installAndLaunchCommands(destination: Destination, deviceId: string): string[] {
+  if (destination.platform === "device") {
+    return [
+      `xcrun devicectl device install app --device ${shellEscape(deviceId)} "$APP_PATH"`,
+      `xcrun devicectl device process launch --device ${shellEscape(deviceId)} "$BUNDLE_ID"`
+    ];
+  }
+
+  return [
+    `xcrun simctl boot ${shellEscape(deviceId)} || true`,
+    "open -a Simulator",
+    `xcrun simctl install ${shellEscape(deviceId)} "$APP_PATH"`,
+    `xcrun simctl launch ${shellEscape(deviceId)} "$BUNDLE_ID"`
+  ];
+}
+
 function workspaceRoot(): string | undefined {
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+}
+
+function updateStatusBar(): void {
+  if (!state.project || state.project.kind === "empty") {
+    schemeStatusBarItem.hide();
+    destinationStatusBarItem.hide();
+    return;
+  }
+
+  schemeStatusBarItem.text = `$(symbol-method) ${state.selectedScheme ?? "Select Scheme"}`;
+  schemeStatusBarItem.show();
+
+  if (state.project.projectFlag) {
+    destinationStatusBarItem.text = `$(device-mobile) ${state.selectedDestination?.label ?? "Select Device"}`;
+    destinationStatusBarItem.show();
+  } else {
+    destinationStatusBarItem.hide();
+  }
+}
+
+async function handleCommand(callback: (...args: unknown[]) => Promise<unknown> | unknown, args: unknown[]): Promise<void> {
+  try {
+    await callback(...args);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    vscode.window.showErrorMessage(`iOS Forge: ${message}`);
+  }
 }
 
 async function executeTask(name: string, command: string, args: string[], cwd: string): Promise<void> {

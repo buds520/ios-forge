@@ -2,9 +2,14 @@
   "name": "ios-forge",
   "displayName": "iOS Forge",
   "description": "Build, run, test, and manage iOS Xcode, CocoaPods, and Swift Package projects from VS Code.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "buds520",
   "license": "MIT",
+  "icon": "resources/icon.png",
+  "galleryBanner": {
+    "color": "#111827",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.92.0"
   },
@@ -27,6 +32,7 @@
     "onCommand:iosForge.build",
     "onCommand:iosForge.test",
     "onCommand:iosForge.run",
+    "onCommand:iosForge.debug",
     "onCommand:iosForge.clean",
     "onCommand:iosForge.selectScheme",
     "onCommand:iosForge.selectDestination",
@@ -60,7 +66,11 @@
       },
       {
         "command": "iosForge.run",
-        "title": "iOS Forge: Run on Simulator"
+        "title": "iOS Forge: Run"
+      },
+      {
+        "command": "iosForge.debug",
+        "title": "iOS Forge: Debug"
       },
       {
         "command": "iosForge.clean",
@@ -111,12 +121,80 @@
     "menus": {
       "view/title": [
         {
+          "command": "iosForge.run",
+          "when": "view == iosForge.project",
+          "group": "navigation@1"
+        },
+        {
+          "command": "iosForge.debug",
+          "when": "view == iosForge.project",
+          "group": "navigation@1.5"
+        },
+        {
+          "command": "iosForge.build",
+          "when": "view == iosForge.project",
+          "group": "navigation@2"
+        },
+        {
+          "command": "iosForge.selectScheme",
+          "when": "view == iosForge.project",
+          "group": "navigation@3"
+        },
+        {
+          "command": "iosForge.selectDestination",
+          "when": "view == iosForge.project",
+          "group": "navigation@4"
+        },
+        {
           "command": "iosForge.refresh",
           "when": "view == iosForge.project",
-          "group": "navigation"
+          "group": "navigation@5"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "iosForge.selectScheme",
+          "when": "view == iosForge.project && viewItem == scheme",
+          "group": "inline"
+        },
+        {
+          "command": "iosForge.selectDestination",
+          "when": "view == iosForge.project && viewItem == destination",
+          "group": "inline"
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "iosForge.build",
+        "key": "ctrl+b",
+        "mac": "cmd+b",
+        "when": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "iosForge.run",
+        "key": "ctrl+r",
+        "mac": "cmd+r",
+        "when": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "iosForge.debug",
+        "key": "f5",
+        "when": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "iosForge.test",
+        "key": "ctrl+u",
+        "mac": "cmd+u",
+        "when": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "iosForge.clean",
+        "key": "shift+ctrl+k",
+        "mac": "shift+cmd+k",
+        "when": "workspaceFolderCount > 0"
+      }
+    ],
     "configuration": {
       "title": "iOS Forge",
       "properties": {
@@ -141,7 +219,11 @@
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -watch -p .",
-    "test": "rm -rf dist/test && vitest run test/parsers.test.ts test/projectDetector.test.ts test/xcodebuild.test.ts",
+    "test": "rm -rf dist/test && vitest run test/parsers.test.ts test/projectDetector.test.ts test/xcodebuild.test.ts test/taskPlanner.test.ts test/spm.test.ts test/manifest.test.ts",
+    "test:extension": "rm -rf dist && tsc -p . && node dist/test/runExtensionTest.js",
+    "test:install": "npm run package && node dist/test/installVsixSmoke.js",
+    "test:cocoapods": "rm -rf dist && tsc -p . && node dist/test/cocoapodsSmoke.js",
+    "test:gui:single": "npm run package && node dist/test/openSingleGuiSmoke.js",
     "lint": "eslint src test --ext ts",
     "package": "rm -rf dist && tsc -p . && vsce package --no-dependencies"
   },
@@ -150,6 +232,7 @@
     "@types/vscode": "^1.92.0",
     "@typescript-eslint/eslint-plugin": "^8.18.1",
     "@typescript-eslint/parser": "^8.18.1",
+    "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.2.1",
     "eslint": "^9.17.0",
     "typescript": "^5.7.2",
