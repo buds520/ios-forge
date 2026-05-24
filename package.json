@@ -1,0 +1,158 @@
+{
+  "name": "ios-forge",
+  "displayName": "iOS Forge",
+  "description": "Build, run, test, and manage iOS Xcode, CocoaPods, and Swift Package projects from VS Code.",
+  "version": "0.1.0",
+  "publisher": "buds520",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.92.0"
+  },
+  "categories": [
+    "Other",
+    "Debuggers",
+    "Testing"
+  ],
+  "keywords": [
+    "ios",
+    "xcode",
+    "cocoapods",
+    "swift",
+    "spm",
+    "simulator"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:iosForge.refresh",
+    "onCommand:iosForge.build",
+    "onCommand:iosForge.test",
+    "onCommand:iosForge.run",
+    "onCommand:iosForge.clean",
+    "onCommand:iosForge.selectScheme",
+    "onCommand:iosForge.selectDestination",
+    "onCommand:iosForge.podInstall",
+    "onCommand:iosForge.podUpdate",
+    "onCommand:iosForge.spmResolve",
+    "onCommand:iosForge.openDerivedData"
+  ],
+  "main": "./dist/src/extension.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/buds520/ios-forge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/buds520/ios-forge/issues"
+  },
+  "homepage": "https://github.com/buds520/ios-forge#readme",
+  "contributes": {
+    "commands": [
+      {
+        "command": "iosForge.refresh",
+        "title": "iOS Forge: Refresh Project"
+      },
+      {
+        "command": "iosForge.build",
+        "title": "iOS Forge: Build"
+      },
+      {
+        "command": "iosForge.test",
+        "title": "iOS Forge: Test"
+      },
+      {
+        "command": "iosForge.run",
+        "title": "iOS Forge: Run on Simulator"
+      },
+      {
+        "command": "iosForge.clean",
+        "title": "iOS Forge: Clean"
+      },
+      {
+        "command": "iosForge.selectScheme",
+        "title": "iOS Forge: Select Scheme"
+      },
+      {
+        "command": "iosForge.selectDestination",
+        "title": "iOS Forge: Select Destination"
+      },
+      {
+        "command": "iosForge.podInstall",
+        "title": "iOS Forge: Pod Install"
+      },
+      {
+        "command": "iosForge.podUpdate",
+        "title": "iOS Forge: Pod Update"
+      },
+      {
+        "command": "iosForge.spmResolve",
+        "title": "iOS Forge: Resolve Swift Packages"
+      },
+      {
+        "command": "iosForge.openDerivedData",
+        "title": "iOS Forge: Open DerivedData"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "iosForge",
+          "title": "iOS Forge",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "iosForge": [
+        {
+          "id": "iosForge.project",
+          "name": "Project"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "iosForge.refresh",
+          "when": "view == iosForge.project",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "iOS Forge",
+      "properties": {
+        "iosForge.defaultConfiguration": {
+          "type": "string",
+          "default": "Debug",
+          "description": "Default Xcode build configuration."
+        },
+        "iosForge.derivedDataPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional DerivedData path. Leave blank to let xcodebuild decide."
+        },
+        "iosForge.preferWorkspace": {
+          "type": "boolean",
+          "default": true,
+          "description": "Prefer .xcworkspace over .xcodeproj when both exist."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test": "vitest run",
+    "lint": "eslint src test --ext ts",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.92.0",
+    "@typescript-eslint/eslint-plugin": "^8.18.1",
+    "@typescript-eslint/parser": "^8.18.1",
+    "@vscode/vsce": "^3.2.1",
+    "eslint": "^9.17.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
